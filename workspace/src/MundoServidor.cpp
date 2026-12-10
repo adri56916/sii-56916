@@ -10,27 +10,45 @@
 #include <stdio.h>
 #include <string.h>
 #include <math.h>
-//#include "DatosMemCompartida.h"
-//#include <sys/mman.h>
+#include <signal.h>
+#include <iostream>
 
 //////////////////////////////////////////////////////////////////////
 // Construction/Destruction
 //////////////////////////////////////////////////////////////////////
-void* hilo_comandos(void* d);
+
+struct ParamHilo {
+	CMundo* mundo;
+	int indice;
+};
+void* hilo_conexiones(void* d)
+{
+	CMundo* p = (CMundo*) d;
+	p->GestionaConexiones();
+	return NULL;
+}
+void* hilo_comandos(void* d)
+{
+	ParamHilo* param = (ParamHilo*) d;
+	CMundo* p = param->mundo;
+	int idx = param->indice;
+	delete param;
+	p->RecibeComandosJugador(idx);
+	return NULL;
+}
 CMundo::CMundo()
 {
 	Init();
 }
-
 CMundo::~CMundo()
 {
 	close(fd_logger);
-	close (fd_coords);
-	unlink("/tmp/fifo_coords");
-	close(fd_teclas);
-	pthread_cancel(thid1);
+	servidor.Close();
+	for(size_t i = 0; i < conexiones.size(); i++) {
+		conexiones[i].Close();
+	}
+	pthread_cancel(thid_conexiones);
 }
-
 void CMundo::InitGL()
 {
 	//Habilitamos las luces, la renderizacion y el color de los materiales
@@ -42,7 +60,6 @@ void CMundo::InitGL()
 	glMatrixMode(GL_PROJECTION);
 	gluPerspective( 40.0, 800/600.0f, 0.1, 150);
 }
-
 void print(char *mensaje, int x, int y, float r, float g, float b)
 {
 	glDisable (GL_LIGHTING);
@@ -96,11 +113,19 @@ void CMundo::OnDraw()
 	/////////////////
 	///////////
 	//		AQUI EMPIEZA MI DIBUJO
-	char cad[100];
+	/*char cad[100];
 	sprintf(cad,"Jugador1: %d",puntos1);
 	print(cad,10,0,1,1,1);
 	sprintf(cad,"Jugador2: %d",puntos2);
-	print(cad,650,0,1,1,1);
+	print(cad,650,0,1,1,1);*/
+	char cad[120];
+	const char* n1 = (nombres.size() > 0) ? nombres[0].c_str() : "Jugador1";
+	const char* n2 = (nombres.size() > 1) ? nombres[1].c_str() : "Jugador2";
+	sprintf(cad, "%s: %d", n1, puntos1);
+	print(cad, 10, 0, 1, 1, 1);
+	sprintf(cad, "%s: %d", n2, puntos2);
+	print(cad, 650, 0, 1, 1, 1);
+	
 	int i;
 	for(i=0;i<paredes.size();i++)
 		paredes[i].Dibuja();
@@ -119,31 +144,32 @@ void CMundo::OnDraw()
 	//Al final, cambiar el buffer
 	glutSwapBuffers();
 }
-
 void CMundo::OnTimer(int value)
 {	
-	/*if(dat != MAP_FAILED && dat != nullptr) {
-		dat->esfera = this->esfera;
-		dat->raqueta1 = this->jugador1;
-		jugador1.velocidad.y = 0;
-		if (dat->accion == 1) {
-			OnKeyboardDown('w', 0, 0);
-		}
-		else if (dat->accion == -1) {
-			OnKeyboardDown ('s', 0, 0);
-		}
-	}*/
-	
-	char cad[200] = {0};
-	sprintf(cad, "%f %f %f %f %f %f %f %f %f %f %d %d", esfera.centro.x, esfera.centro.y, jugador1.x1, jugador1.y1, jugador1.x2, jugador1.y2, jugador2.x1, jugador2.y1, jugador2.x2, jugador2.y2, puntos1, puntos2);
-	write(fd_coords, cad, sizeof(cad));
-	
+	int i;
+	if (conexiones.empty()) {
+		return;
+	}
 
+	const char* n1 = (nombres.size() > 0) ? nombres[0].c_str() : "Jugador1";
+	const char* n2 = (nombres.size() > 1) ? nombres[1].c_str() : "Jugador2";
+
+	char cad[256] = {0};
+	sprintf(cad, "%f %f %f %f %f %f %f %f %f %f %d %d %s %s",
+		esfera.centro.x, esfera.centro.y,
+		jugador1.x1, jugador1.y1, jugador1.x2, jugador1.y2,
+		jugador2.x1, jugador2.y1, jugador2.x2, jugador2.y2,
+		puntos1, puntos2, n1, n2);
+
+	for (size_t i = 0; i < conexiones.size(); i++) {
+		conexiones[i].Send(cad, sizeof(cad));
+	}
+	
 	jugador1.Mueve(0.025f);
 	jugador2.Mueve(0.025f);
 	esfera.Mueve(0.025f);
-	int i;
-	for(i=0;i<paredes.size();i++)
+	
+	for(i = 0; i < paredes.size(); i++)
 	{
 		paredes[i].Rebota(esfera);
 		paredes[i].Rebota(jugador1);
@@ -152,6 +178,7 @@ void CMundo::OnTimer(int value)
 
 	jugador1.Rebota(esfera);
 	jugador2.Rebota(esfera);
+	
 	if(fondo_izq.Rebota(esfera))
 	{
 		esfera.centro.x=0;
@@ -180,36 +207,28 @@ void CMundo::OnTimer(int value)
 		exit(0);
 	}
 }
-
 void CMundo::OnKeyboardDown(unsigned char key, int x, int y)
 {
-	/*switch(key)
-	{
-//	case 'a':jugador1.velocidad.x=-1;break;
-//	case 'd':jugador1.velocidad.x=1;break;
-	case 's':jugador1.velocidad.y=-4;break;
-	case 'w':jugador1.velocidad.y=4;break;
-	case 'l':jugador2.velocidad.y=-4;break;
-	case 'o':jugador2.velocidad.y=4;break;
 
-	}*/
 }
-
 void CMundo::Init()
 {
+	signal(SIGPIPE, SIG_IGN);
+	puntos1 = 0;
+	puntos2 = 0;
+	conexiones.reserve(10);
+	nombres.reserve(10);
+	
 	fd_logger = open("fifo_tenis", O_WRONLY);
-	/*int fd_mem = open("datos_tenis.bin", O_RDWR | O_CREAT | O_TRUNC, 0666);
-	ftruncate(fd_mem, sizeof(DatosMemCompartida));
-	dat = (DatosMemCompartida*) mmap(NULL, sizeof(DatosMemCompartida), PROT_READ | PROT_WRITE, MAP_SHARED, fd_mem, 0);
-	close (fd_mem);
 	
-	if(dat != MAP_FAILED) {
-		dat->accion = 0;
-	}*/
+	char ip[] = "127.0.0.1"; //Cambiar por la IP de ifconfig al probar en parejas
+	int puerto = 5000;
+	if (servidor.InitServer(ip, puerto) == -1) {
+		perror("Error al iniciar servidor");
+		exit(1);
+	}
 	
-	mkfifo("/tmp/fifo_coords", 0666);
-	fd_coords = open("/tmp/fifo_coords", O_WRONLY);
-	pthread_create(&thid1, NULL, hilo_comandos, this);
+	pthread_create(&thid_conexiones, NULL, hilo_conexiones, this);
 	
 	Plano p;
 //pared inferior
@@ -234,32 +253,53 @@ void CMundo::Init()
 	jugador1.g=0;
 	jugador1.x1=-6;jugador1.y1=-1;
 	jugador1.x2=-6;jugador1.y2=1;
+	jugador1.velocidad.y = 0;
 
 	//a la dcha
 	jugador2.g=0;
 	jugador2.x1=6;jugador2.y1=-1;
 	jugador2.x2=6;jugador2.y2=1;
+	jugador2.velocidad.y = 0;
 }
-void* hilo_comandos(void* d)
+void CMundo::GestionaConexiones()
 {
-	CMundo* p = (CMundo*) d;
-	p->RecibeComandosJugador();
-	return NULL;
-}
-void CMundo::RecibeComandosJugador()
-{
-	fd_teclas = open("/tmp/fifo_teclas", O_RDONLY);
-	while(1){
-		usleep(10);
-		char cad[100] = {0};
-		if(read(fd_teclas, cad, sizeof(cad)) > 0) {
-		unsigned char key;
-		sscanf(cad, "%c", &key);
-		if(key == 's') jugador1.velocidad.y = -4;
-		if(key == 'w') jugador1.velocidad.y = 4;
-		if(key == 'l') jugador2.velocidad.y = -4;
-		if(key == 'o') jugador2.velocidad.y = 4;
+	while (1) {
+		Socket nuevo_cliente = servidor.Accept();
+		char nombre[100] = {0};
+		if (nuevo_cliente.Receive(nombre, sizeof(nombre)) > 0) {
+			std::cout << "Cliente conectado: " << nombre << std::endl;
+			nombres.push_back(std::string(nombre));
+			conexiones.push_back(nuevo_cliente);
+
+			int indice = conexiones.size() - 1;
+			ParamHilo* param = new ParamHilo{this, indice};
+			pthread_t thid;
+			pthread_create(&thid, NULL, hilo_comandos, param);
+			pthread_detach(thid);
 		}
 	}
 }
+void CMundo::RecibeComandosJugador(int indice)
+{
+	while (1) {
+		char cad[100] = {0};
+		int n = conexiones[indice].Receive(cad, sizeof(cad));
+		if (n <= 0) break;
 
+		unsigned char key = cad[0];
+		printf("Cliente %d (%s) pulso: %c\n", indice, nombres[indice].c_str(), key);
+		
+		if (indice == 0) {
+			if (key == 'w') jugador1.velocidad.y = 4;
+			if (key == 's') jugador1.velocidad.y = -4;
+			// Si solo hay un cliente, permitimos mover tambien la raqueta 2 con o/l
+			if (conexiones.size() == 1) {
+				if (key == 'o') jugador2.velocidad.y = 4;
+				if (key == 'l') jugador2.velocidad.y = -4;
+			}
+		} else if (indice == 1) {
+			if (key == 'w' || key == 'o') jugador2.velocidad.y = 4;
+			if (key == 's' || key == 'l') jugador2.velocidad.y = -4;
+		}
+	}
+}

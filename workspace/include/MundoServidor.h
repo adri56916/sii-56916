@@ -20,15 +20,16 @@
 #include "Esfera.h"
 #include "Raqueta.h"
 #include <pthread.h>
+#include "Socket.h"
 
 class CMundo  
 {
 	int fd_logger;
-	int fd_coords;
-	int fd_teclas;
-	pthread_t thid1;
+	pthread_t thid_conexiones;
 public:
-	//DatosMemCompartida* dat;
+	Socket servidor;
+	std::vector<Socket> conexiones;
+	std::vector<std::string> nombres;
 	void Init();
 	CMundo();
 	virtual ~CMundo();	
@@ -37,7 +38,8 @@ public:
 	void OnKeyboardDown(unsigned char key, int x, int y);
 	void OnTimer(int value);
 	void OnDraw();
-	void RecibeComandosJugador();
+	void GestionaConexiones();
+	void RecibeComandosJugador(int indice);
 
 	Esfera esfera;
 	std::vector<Plano> paredes;

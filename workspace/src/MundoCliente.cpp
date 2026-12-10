@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <math.h>
+#include <iostream>
 #include "DatosMemCompartida.h"
 #include <sys/mman.h>
 
@@ -21,15 +22,10 @@ CMundo::CMundo()
 {
 	Init();
 }
-
 CMundo::~CMundo()
 {
-	//close(fd_logger);
-	close(fd_coords);
-	close(fd_teclas);
-	unlink("/tmp/fifo_teclas");
+	cliente.Close();
 }
-
 void CMundo::InitGL()
 {
 	//Habilitamos las luces, la renderizacion y el color de los materiales
@@ -41,7 +37,6 @@ void CMundo::InitGL()
 	glMatrixMode(GL_PROJECTION);
 	gluPerspective( 40.0, 800/600.0f, 0.1, 150);
 }
-
 void print(char *mensaje, int x, int y, float r, float g, float b)
 {
 	glDisable (GL_LIGHTING);
@@ -95,11 +90,11 @@ void CMundo::OnDraw()
 	/////////////////
 	///////////
 	//		AQUI EMPIEZA MI DIBUJO
-	char cad[100];
-	sprintf(cad,"Jugador1: %d",puntos1);
-	print(cad,10,0,1,1,1);
-	sprintf(cad,"Jugador2: %d",puntos2);
-	print(cad,650,0,1,1,1);
+	char cad[120];
+	sprintf(cad, "%s: %d", nombre1, puntos1);
+	print(cad, 10, 0, 1, 1, 1);
+	sprintf(cad, "%s: %d", nombre2, puntos2);
+	print(cad, 650, 0, 1, 1, 1);
 	int i;
 	for(i=0;i<paredes.size();i++)
 		paredes[i].Dibuja();
@@ -118,90 +113,45 @@ void CMundo::OnDraw()
 	//Al final, cambiar el buffer
 	glutSwapBuffers();
 }
-
 void CMundo::OnTimer(int value)
-{	
-	if(dat != MAP_FAILED && dat != nullptr) {
+{		
+	char cad[256] = {0};
+	if (cliente.Receive(cad, sizeof(cad)) > 0) {
+		sscanf(cad, "%f %f %f %f %f %f %f %f %f %f %d %d %99s %99s",
+			&esfera.centro.x, &esfera.centro.y,
+			&jugador1.x1, &jugador1.y1, &jugador1.x2, &jugador1.y2,
+			&jugador2.x1, &jugador2.y1, &jugador2.x2, &jugador2.y2,
+			&puntos1, &puntos2, nombre1, nombre2);
+	} else {
+		exit(0);
+	}
+
+	if (dat != MAP_FAILED && dat != nullptr) {
 		dat->esfera = this->esfera;
 		dat->raqueta1 = this->jugador1;
-		jugador1.velocidad.y = 0;
 		if (dat->accion == 1) {
 			OnKeyboardDown('w', 0, 0);
 		}
 		else if (dat->accion == -1) {
-			OnKeyboardDown ('s', 0, 0);
+			OnKeyboardDown('s', 0, 0);
 		}
 	}
-	
-	char cad[200] = {0};
-	if(read(fd_coords, cad, sizeof(cad))>0) {
-	sscanf(cad, "%f %f %f %f %f %f %f %f %f %f %d %d", &esfera.centro.x, &esfera.centro.y, &jugador1.x1, &jugador1.y1, &jugador1.x2, &jugador1.y2, &jugador2.x1, &jugador2.y1, &jugador2.x2, &jugador2.y2, &puntos1, &puntos2);
-	write(fd_coords, cad, sizeof(cad));
 
-	jugador1.Mueve(0.025f);
-	jugador2.Mueve(0.025f);
-	esfera.Mueve(0.025f);
-	int i;
-	for(i=0;i<paredes.size();i++)
-	{
-		paredes[i].Rebota(esfera);
-		paredes[i].Rebota(jugador1);
-		paredes[i].Rebota(jugador2);
-	}
-
-	jugador1.Rebota(esfera);
-	jugador2.Rebota(esfera);
-	if(fondo_izq.Rebota(esfera))
-	{
-		esfera.centro.x=0;
-		esfera.centro.y=rand()/(float)RAND_MAX;
-		esfera.velocidad.x=2+2*rand()/(float)RAND_MAX;
-		esfera.velocidad.y=2+2*rand()/(float)RAND_MAX;
-		puntos2++;
-		/*char msg2[128];
-		int len2 = sprintf(msg2, "Jugador 2 marca 1 punto, lleva un total de %d puntos.\n", puntos2);
-		write(fd_logger,msg2,len2);*/
-	}
-
-	if(fondo_dcho.Rebota(esfera))
-	{
-		esfera.centro.x=0;
-		esfera.centro.y=rand()/(float)RAND_MAX;
-		esfera.velocidad.x=-2-2*rand()/(float)RAND_MAX;
-		esfera.velocidad.y=-2-2*rand()/(float)RAND_MAX;
-		puntos1++;
-		/*char msg1[128];
-		int len1 = sprintf(msg1,"JUgador 1 marca 1 punto, lleva un total de %d puntos.\n", puntos1);
-		write(fd_logger,msg1,len1);*/
-	}
-	if(puntos1>=3 || puntos2 >=3)
-	{
+	if (puntos1 >= 3 || puntos2 >= 3) {
 		exit(0);
 	}
-	}
 }
-
 void CMundo::OnKeyboardDown(unsigned char key, int x, int y)
 {
-	/*switch(key)
-	{
-//	case 'a':jugador1.velocidad.x=-1;break;
-//	case 'd':jugador1.velocidad.x=1;break;
-	case 's':jugador1.velocidad.y=-4;break;
-	case 'w':jugador1.velocidad.y=4;break;
-	case 'l':jugador2.velocidad.y=-4;break;
-	case 'o':jugador2.velocidad.y=4;break;
-
-	}*/
-	
 	char cad[100] = {0};
 	sprintf(cad, "%c", key);
-	write(fd_teclas, cad, sizeof(cad));
+	cliente.Send(cad, sizeof(cad));
 }
-
 void CMundo::Init()
 {
-	//fd_logger = open("fifo_tenis", O_WRONLY);
+	puntos1 = 0;
+	puntos2 = 0;
+
 	int fd_mem = open("datos_tenis.bin", O_RDWR | O_CREAT | O_TRUNC, 0666);
 	ftruncate(fd_mem, sizeof(DatosMemCompartida));
 	dat = (DatosMemCompartida*) mmap(NULL, sizeof(DatosMemCompartida), PROT_READ | PROT_WRITE, MAP_SHARED, fd_mem, 0);
@@ -211,9 +161,21 @@ void CMundo::Init()
 		dat->accion = 0;
 	}
 	
-	mkfifo("/tmp/fifo_teclas", 0666);
-	fd_coords = open("/tmp/fifo_coords", O_RDONLY);
-	fd_teclas = open("/tmp/fifo_teclas", O_WRONLY);
+	strcpy(nombre1, "Jugador1");
+	strcpy(nombre2, "Jugador2");
+	memset(mi_nombre, 0, sizeof(mi_nombre));
+
+	std::cout << "Introduce el nombre del jugador: ";
+	std::cin >> mi_nombre;
+
+	char ip[] = "127.0.0.1"; // Cambiar por la IP del servidor al probar en parejas
+	int puerto = 5000;
+	if (cliente.Connect(ip, puerto) == -1) {
+		perror("Error al conectar con el servidor");
+		exit(1);
+	}
+
+	cliente.Send(mi_nombre, sizeof(mi_nombre));
 	
 	Plano p;
 //pared inferior
@@ -244,4 +206,3 @@ void CMundo::Init()
 	jugador2.x1=6;jugador2.y1=-1;
 	jugador2.x2=6;jugador2.y2=1;
 }
-

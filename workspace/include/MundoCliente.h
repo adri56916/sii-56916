@@ -19,13 +19,15 @@
 #endif // _MSC_VER > 1000
 #include "Esfera.h"
 #include "Raqueta.h"
+#include "Socket.h"
 
-class CMundo  
+class CMundo
 {
-	//int fd_logger;
-	int fd_coords;
-	int fd_teclas;
+	Socket cliente;
 public:
+	char mi_nombre[100];
+	char nombre1[100];
+	char nombre2[100];
 	DatosMemCompartida* dat;
 	void Init();
 	CMundo();
